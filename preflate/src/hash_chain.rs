@@ -4,6 +4,7 @@
  *  This software incorporates material from third parties. See NOTICE.txt for details.
  *--------------------------------------------------------------------------------------------*/
 
+use bitcode::{Decode, Encode};
 use default_boxed::DefaultBoxed;
 
 use crate::{
@@ -14,6 +15,23 @@ use crate::{
 };
 
 pub const MAX_UPDATE_HASH_BATCH: u32 = 0x180;
+
+/// Serializable copy of a single [`HashTable`]'s head/prev arrays. Used to snapshot the exact match
+/// finder state at the point of a prediction failure so it can be reproduced offline (see
+/// [`crate::debug_failure`]).
+#[derive(Encode, Decode, Clone, Debug, Default)]
+pub struct HashTableState {
+    pub head: Vec<u16>,
+    pub prev: Vec<u16>,
+}
+
+/// Serializable snapshot of a whole hash chain: `total_shift` plus one table for the single-table
+/// hashers, or two (length-4 then length-3) for the libdeflate hasher.
+#[derive(Encode, Decode, Clone, Debug, Default)]
+pub struct HashChainState {
+    pub total_shift: i32,
+    pub tables: Vec<HashTableState>,
+}
 
 #[derive(Default, Copy, Clone, Eq, PartialEq, Debug)]
 #[repr(C)]
@@ -104,6 +122,22 @@ impl HashTable {
         }
     }
 
+    fn to_state(&self) -> HashTableState {
+        HashTableState {
+            head: self.head.iter().map(|p| p.pos).collect(),
+            prev: self.prev.iter().map(|p| p.pos).collect(),
+        }
+    }
+
+    fn load_state(&mut self, s: &HashTableState) {
+        for (dst, &v) in self.head.iter_mut().zip(s.head.iter()) {
+            dst.pos = v;
+        }
+        for (dst, &v) in self.prev.iter_mut().zip(s.prev.iter()) {
+            dst.pos = v;
+        }
+    }
+
     fn reshift_block<const DELTA: usize>(src: &[InternalPosition], dst: &mut [InternalPosition]) {
         for i in 0..16 {
             dst[i] = src[i].reshift(DELTA as u16);
@@ -136,6 +170,12 @@ pub trait HashChain {
     ) -> impl Iterator<Item = u32> + 'a;
 
     fn update_hash(&mut self, input: &[u8], pos: u32, length: u32);
+
+    /// Capture the exact table state (for reproducing prediction failures offline).
+    fn snapshot(&self) -> HashChainState;
+
+    /// Restore table state previously captured by [`HashChain::snapshot`].
+    fn restore(&mut self, state: &HashChainState);
 
     fn checksum(&self, checksum: &mut DebugHash);
 
@@ -253,6 +293,18 @@ impl<H: HashImplementation> HashChain for HashChainDefault<H> {
         let pos = InternalPosition::from_absolute(pos, self.total_shift);
 
         self.hash_table.update_chain(self.hash, input, pos, length);
+    }
+
+    fn snapshot(&self) -> HashChainState {
+        HashChainState {
+            total_shift: self.total_shift,
+            tables: vec![self.hash_table.to_state()],
+        }
+    }
+
+    fn restore(&mut self, state: &HashChainState) {
+        self.total_shift = state.total_shift;
+        self.hash_table.load_state(&state.tables[0]);
     }
 
     fn assert_dictionary_valid(
@@ -405,6 +457,19 @@ impl HashChain for HashChainLibflate4 {
 
         self.hash_table_3
             .update_chain(LIBFLATE_HASH_3, input, pos, length);
+    }
+
+    fn snapshot(&self) -> HashChainState {
+        HashChainState {
+            total_shift: self.total_shift,
+            tables: vec![self.hash_table.to_state(), self.hash_table_3.to_state()],
+        }
+    }
+
+    fn restore(&mut self, state: &HashChainState) {
+        self.total_shift = state.total_shift;
+        self.hash_table.load_state(&state.tables[0]);
+        self.hash_table_3.load_state(&state.tables[1]);
     }
 
     fn get_num_hash_bytes() -> usize {

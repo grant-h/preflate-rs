@@ -536,7 +536,7 @@ impl TokenPredictor {
     /// to find a match for the reference.
     fn repredict_reference(
         &mut self,
-        _dist_match: Option<DeflateTokenReference>,
+        dist_match: Option<DeflateTokenReference>,
         input: &mut PreflateInput,
     ) -> Result<DeflateTokenReference> {
         if input.bytes_before() == 0 || input.remaining() < MIN_MATCH {
@@ -573,9 +573,25 @@ impl TokenPredictor {
             }
         }
 
+        // Rare corner case: the original compressor emitted a match we cannot re-find. This is fatal,
+        // but if PREFLATE_DUMP_ON_FAILURE is set we first write a self-contained reproduction bundle
+        // (predictor state + plaintext window) so the case can be replayed and fixed offline.
+        crate::debug_failure::maybe_dump_prediction_failure(
+            &self.params,
+            self.state.as_ref(),
+            input,
+            dist_match,
+        );
+
         err_exit_code(
             ExitCode::PredictionFailure,
-            format!("Didnt find a match {:?}", match_token).as_str(),
+            format!(
+                "Didnt find a match {:?} for target {:?} at uncompressed offset {}",
+                match_token,
+                dist_match,
+                input.pos()
+            )
+            .as_str(),
         )
     }
 

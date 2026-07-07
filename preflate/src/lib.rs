@@ -22,6 +22,7 @@
 
 mod bit_helper;
 mod cabac_codec;
+mod debug_failure;
 mod deflate;
 mod estimator;
 mod hash_algorithm;
@@ -37,6 +38,7 @@ mod token_predictor;
 mod tree_predictor;
 mod utils;
 
+pub use debug_failure::{DUMP_ENV, ReplayReport, replay_failure_bundle};
 pub use estimator::preflate_parameter_estimator::TokenPredictorParameters;
 pub use hash_algorithm::HashAlgorithm;
 pub use preflate_error::ExitCode;

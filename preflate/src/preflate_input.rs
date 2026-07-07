@@ -73,6 +73,14 @@ impl PlainText {
         }
     }
 
+    pub(crate) fn from_debug_window(window: Vec<u8>, pos_in_window: usize, abs_pos: u32) -> Self {
+        Self {
+            data: window,
+            prefix_length: pos_in_window as i32,
+            pos_offset: abs_pos as i32,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.data.len() - (self.prefix_length as usize)
     }
@@ -189,6 +197,13 @@ impl<'a> PreflateInput<'a> {
     #[inline(always)]
     pub fn bytes_before(&self) -> u32 {
         self.pos as u32
+    }
+
+    pub(crate) fn debug_window(&self, before: usize, after: usize) -> (Vec<u8>, usize) {
+        let cur = self.pos as usize;
+        let start = cur.saturating_sub(before);
+        let end = std::cmp::min(self.data.data.len(), cur + after);
+        (self.data.data[start..end].to_vec(), cur - start)
     }
 }
 

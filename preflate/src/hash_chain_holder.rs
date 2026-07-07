@@ -12,7 +12,9 @@ use crate::hash_algorithm::{
     Crc32cHash, HashAlgorithm, LibdeflateHash4Fast, MiniZHash, RandomVectorHash, ZlibNGHash,
     ZlibRotatingHash, ZlibRotatingHashFixed,
 };
-use crate::hash_chain::{HashChain, HashChainDefault, HashChainLibflate4, MAX_UPDATE_HASH_BATCH};
+use crate::hash_chain::{
+    HashChain, HashChainDefault, HashChainLibflate4, HashChainState, MAX_UPDATE_HASH_BATCH,
+};
 use crate::preflate_error::{ExitCode, Result, err_exit_code};
 use crate::preflate_input::PreflateInput;
 
@@ -126,6 +128,17 @@ pub trait HashChainHolder {
     #[allow(dead_code)]
     fn verify_hash(&self, _dist: Option<DeflateTokenReference>);
 
+    /// Capture the exact match-finder state so a prediction failure can be reproduced offline.
+    fn snapshot(&self) -> HashChainState;
+
+    /// Restore state previously captured by [`HashChainHolder::snapshot`].
+    fn restore(&mut self, state: &HashChainState);
+
+    /// Walk the length-0 match hash chain at the current position and return up to `limit` candidate
+    /// distances, in chain order. A debugging aid for understanding why an expected match was (or was
+    /// not) found.
+    fn debug_chain_dists(&self, input: &PreflateInput, limit: usize) -> Vec<u32>;
+
     fn checksum(&self, checksum: &mut DebugHash);
 }
 
@@ -167,6 +180,16 @@ impl HashChainHolder for () {
     fn add_missing_previous_hash(&mut self, _input: &PreflateInput) {}
 
     fn verify_hash(&self, _dist: Option<DeflateTokenReference>) {}
+
+    fn snapshot(&self) -> HashChainState {
+        HashChainState::default()
+    }
+
+    fn restore(&mut self, _state: &HashChainState) {}
+
+    fn debug_chain_dists(&self, _input: &PreflateInput, _limit: usize) -> Vec<u32> {
+        Vec::new()
+    }
 
     fn checksum(&self, _checksum: &mut DebugHash) {}
 }
@@ -296,6 +319,18 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
     #[allow(dead_code)]
     fn verify_hash(&self, _dist: Option<DeflateTokenReference>) {
         //self.hash.verify_hash(dist, &self.input);
+    }
+
+    fn snapshot(&self) -> HashChainState {
+        self.hash.snapshot()
+    }
+
+    fn restore(&mut self, state: &HashChainState) {
+        self.hash.restore(state);
+    }
+
+    fn debug_chain_dists(&self, input: &PreflateInput, limit: usize) -> Vec<u32> {
+        self.hash.iterate::<0>(input).take(limit).collect()
     }
 
     #[allow(dead_code)]
